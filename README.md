@@ -10,6 +10,29 @@ brew tap prova-rs/tap
 brew install prova
 ```
 
+Run `brew tap` first, as above. Current Homebrew loads formulae only from trusted taps, and an
+explicit `brew tap` is what trusts this one. If you installed by full name
+(`brew install prova-rs/tap/prova`) and Homebrew reports the tap as untrusted, trust it and retry:
+
+```shell
+brew trust --tap prova-rs/tap
+```
+
+### "Your Xcode is too outdated"
+
+The formulae install a prebuilt binary but don't publish bottles yet, so Homebrew treats the install
+as a source build and requires the newest Xcode and Command Line Tools first
+([#3](https://github.com/prova-rs/homebrew-tap/issues/3)). Either update both, or install the
+release archive directly after checking its checksum:
+
+```shell
+V=v0.30.14; A=prova-$V-macos-arm64.tar.gz      # or linux-x86_64 / linux-arm64
+curl -fLO https://github.com/prova-rs/prova/releases/download/$V/$A
+curl -fLO https://github.com/prova-rs/prova/releases/download/$V/$A.sha256
+shasum -a 256 -c $A.sha256                     # Linux: sha256sum -c
+tar xzf $A && install prova-$V-macos-arm64/prova ~/.local/bin/
+```
+
 To pin a major line or an exact version:
 
 ```shell
