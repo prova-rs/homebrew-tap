@@ -1,7 +1,7 @@
-class ProvaAT0250 < Formula
+class ProvaAT03015 < Formula
   desc "Prova"
   homepage "https://github.com/prova-rs/prova"
-  version "0.25.0"
+  version "0.30.15"
 
   # Platform choice uses on_arm/on_intel, never `if Hardware::CPU.arm?`: Homebrew loads every
   # formula once per OS/arch it supports (brew readall), and only the on_* blocks follow that
@@ -9,26 +9,26 @@ class ProvaAT0250 < Formula
   # every simulated target without a URL and readall rejected the whole tap.
   on_macos do
     on_arm do
-      url "https://github.com/prova-rs/prova/releases/download/v0.25.0/prova-v0.25.0-macos-arm64.tar.gz"
-      sha256 "d7fd06c739f9f80fd883f43367fe4cfd38da2b0bcfa8989a5ea78e95c39bb0ea"
+      url "https://github.com/prova-rs/prova/releases/download/v0.30.15/prova-v0.30.15-macos-arm64.tar.gz"
+      sha256 "ea6b8c2904f67789821d7397aee183b6cea9c5ca36dd2527a68b40335668af82"
     end
     on_intel do
       # No Intel macOS build ships. The arm64 archive keeps the formula loadable on every
       # target; the arch requirement refuses the install instead of handing over that binary.
-      url "https://github.com/prova-rs/prova/releases/download/v0.25.0/prova-v0.25.0-macos-arm64.tar.gz"
-      sha256 "d7fd06c739f9f80fd883f43367fe4cfd38da2b0bcfa8989a5ea78e95c39bb0ea"
+      url "https://github.com/prova-rs/prova/releases/download/v0.30.15/prova-v0.30.15-macos-arm64.tar.gz"
+      sha256 "ea6b8c2904f67789821d7397aee183b6cea9c5ca36dd2527a68b40335668af82"
       depends_on arch: :arm64
     end
   end
 
   on_linux do
     on_intel do
-      url "https://github.com/prova-rs/prova/releases/download/v0.25.0/prova-v0.25.0-linux-x86_64.tar.gz"
-      sha256 "b44ca69c7edc8c3fcee581ef15e784bb6d9ff0b7f2ebcc3c6371afa5f0512250"
+      url "https://github.com/prova-rs/prova/releases/download/v0.30.15/prova-v0.30.15-linux-x86_64.tar.gz"
+      sha256 "8236c2275fc2814edbaccce2d3e3104e4c37c8076da99f3b5375e473ecebc094"
     end
     on_arm do
-      url "https://github.com/prova-rs/prova/releases/download/v0.25.0/prova-v0.25.0-linux-arm64.tar.gz"
-      sha256 "f1e0e225966ff063522a8ba7ec1a15cb164c7705b436873a2785c93c4271b582"
+      url "https://github.com/prova-rs/prova/releases/download/v0.30.15/prova-v0.30.15-linux-arm64.tar.gz"
+      sha256 "7b9a43edbd6a897b0b6777713254fd657ef55c2e657e207cab58ce8a5ea107e5"
     end
   end
 
