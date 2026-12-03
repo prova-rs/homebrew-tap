@@ -18,7 +18,7 @@ jobs:
       ANSWERS: ${{ toJson(github.event.client_payload) }}
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: Generate base formula
         uses: archetect-actions/archetect-render@v1
