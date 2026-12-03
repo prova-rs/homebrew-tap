@@ -1,7 +1,22 @@
 name: Update Formula
-run-name: Update ${{ github.event.client_payload.binary }} to ${{ github.event.client_payload.version }}
+run-name: Update ${{ github.event.client_payload.binary || 'formula' }} to ${{ github.event.client_payload.version || 'a dispatched version' }}
 
-permissions: write-all
+# A release of prova dispatches `update-formula` with its version and each archive's URL and
+# SHA256. This workflow renders the formulae from `archetype/`, bottles them on every platform
+# prova ships for, publishes the bottles as a release of this tap, proves a real install pours a
+# bottle on each platform, and only then commits the formulae.
+#
+# Why bottles: a formula without a bottle for the user's platform is a source build to Homebrew,
+# even when `install` only copies a prebuilt binary. Homebrew runs its build-from-source checks
+# first (formula_installer.rb, `perform_build_from_source_checks`), so `brew install prova` failed
+# with "Your Xcode is too outdated" on any Mac whose Command Line Tools lagged (#3).
+#
+# A run dispatched by hand (workflow_dispatch) on a branch other than main does everything except
+# the commit: it publishes bottles and proves they pour, then leaves the formulae on main as they
+# were. That is how a change to this workflow is tested.
+
+permissions:
+  contents: write
 
 concurrency:
   group: update-formula
@@ -9,16 +24,54 @@ concurrency:
 on:
   repository_dispatch:
     types: [update-formula]
+  workflow_dispatch:
+    inputs:
+      payload:
+        description: "The update-formula payload prova's release sends, as JSON"
+        required: true
+
+env:
+  HOMEBREW_NO_AUTO_UPDATE: "1"
+  HOMEBREW_NO_ANALYTICS: "1"
+  HOMEBREW_NO_ENV_HINTS: "1"
+  HOMEBREW_NO_INSTALL_FROM_API: "1"
+  TAP: prova-rs/tap
 
 jobs:
-  update-formula:
-    name: Update Formula
+  render:
+    name: Render
     runs-on: ubuntu-latest
     env:
-      ANSWERS: ${{ toJson(github.event.client_payload) }}
-
+      ANSWERS: ${{ github.event_name == 'repository_dispatch' && toJson(github.event.client_payload) || inputs.payload }}
+    outputs:
+      binary: ${{ steps.payload.outputs.binary }}
+      version: ${{ steps.payload.outputs.version }}
+      formulae: ${{ steps.payload.outputs.formulae }}
+      root_url: ${{ steps.payload.outputs.root_url }}
     steps:
       - uses: actions/checkout@v5
+
+      # Every later job reads these, never the raw payload, so both triggers behave the same.
+      - name: Read the payload
+        id: payload
+        run: |
+          set -euo pipefail
+          binary="$(jq -r .binary <<<"$ANSWERS")"
+          version="$(jq -r .version <<<"$ANSWERS")"
+          major="$(jq -r .major <<<"$ANSWERS")"
+          is_true() { [ "$1" = "true" ]; }
+          # The formulae this run renders: the pinned one always, the major-line alias for a
+          # stable release, the main formula only when the release becomes the latest.
+          formulae="${binary}@${version}"
+          is_true "$(jq -r '.prerelease // false' <<<"$ANSWERS")" || formulae="$formulae ${binary}@${major}"
+          is_true "$(jq -r '.update_main // false' <<<"$ANSWERS")" && formulae="$formulae ${binary}"
+          {
+            echo "binary=$binary"
+            echo "version=$version"
+            echo "formulae=$formulae"
+            echo "root_url=https://github.com/${GITHUB_REPOSITORY}/releases/download/${binary}-${version}"
+          } >> "$GITHUB_OUTPUT"
+          echo "renders: $formulae"
 
       - name: Generate base formula
         uses: archetect-actions/archetect-render@v1
@@ -29,9 +82,9 @@ jobs:
           version: "v3.0.0"
 
       - name: Clean up old versions
+        env:
+          BINARY: ${{ steps.payload.outputs.binary }}
         run: |
-          BINARY="${{ github.event.client_payload.binary }}"
-
           # Versioned formulas look like Formula/<binary>@X.Y.Z.rb. The major-line
           # aliases (Formula/<binary>@N.rb) have no dot after the major and are
           # intentionally excluded here so they're never pruned. Keep the newest 5
@@ -51,72 +104,245 @@ jobs:
             done
           done
 
-      # The gate this tap did not have. It rendered formulae and pushed them without
-      # ever asking Homebrew whether they load, so `prova@X.Y.Z` shipped unloadable for
-      # four consecutive releases: the class name did not match the one Homebrew derives
-      # from the file name, and nothing on this path would have said so. `brew readall`
-      # is the cheap half (every formula in the tap must parse AND declare the class its
-      # file name implies); actually installing the pinned formula is the honest half.
-      #
-      # Runs BEFORE the commit on purpose — a formula that cannot install must not reach
-      # the tap at all, rather than be reverted after someone hits it.
-      - name: Verify the rendered formulae load and install
+      - uses: actions/upload-artifact@v5
+        with:
+          name: formulae-rendered
+          path: Formula/
+          if-no-files-found: error
+
+  bottle:
+    name: Bottle (${{ matrix.runner }})
+    needs: render
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - runner: macos-15
+            # The release binary declares minos 11.0. Homebrew pours a bottle tagged for an
+            # older macOS on any newer one (extend/os/mac/utils/bottles.rb,
+            # find_older_compatible_tag), so publishing this binary under the Big Sur tag
+            # covers every arm64 Mac. The oldest runner GitHub offers is macOS 15; a bottle
+            # left tagged arm64_sequoia would send macOS 11-14 back to the source-build check.
+            retag: arm64_big_sur
+          - runner: ubuntu-24.04
+          - runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    env:
+      FORMULAE: ${{ needs.render.outputs.formulae }}
+      ROOT_URL: ${{ needs.render.outputs.root_url }}
+    steps:
+      - uses: actions/checkout@v5
+
+      # The artifact is the whole Formula/ directory, so clear the checkout's copy first:
+      # downloading over it would resurrect formulae the render pruned.
+      - run: rm -rf Formula
+      - uses: actions/download-artifact@v5
+        with:
+          name: formulae-rendered
+          path: Formula/
+
+      - &link-tap
+        name: Install this checkout as the tap
         run: |
           set -euo pipefail
-          BINARY="${{ github.event.client_payload.binary }}"
-          VERSION="${{ github.event.client_payload.version }}"
+          command -v brew >/dev/null 2>&1 || echo "/home/linuxbrew/.linuxbrew/bin" >> "$GITHUB_PATH"
+          PATH="/home/linuxbrew/.linuxbrew/bin:$PATH"
+          # A link, not a copy: `brew bottle --merge --write` edits the formula where the tap
+          # lives, and those edits must land in this checkout.
+          tap_dir="$(brew --repository)/Library/Taps/prova-rs/homebrew-tap"
+          rm -rf "$tap_dir"
+          mkdir -p "$(dirname "$tap_dir")"
+          ln -s "$GITHUB_WORKSPACE" "$tap_dir"
+          # A tap placed by hand is untrusted, and Homebrew refuses to load formulae from one.
+          brew trust "$TAP"
 
-          # Homebrew ships preinstalled on GitHub's ubuntu images. Deliberately not
-          # pulling in a setup action for this: a mutable third-party ref in the release
-          # path is a supply-chain cost, and the fallback below covers a missing PATH.
-          if ! command -v brew >/dev/null 2>&1; then
-            export PATH="/home/linuxbrew/.linuxbrew/bin:$PATH"
+      - name: Build the bottles
+        env:
+          RETAG: ${{ matrix.retag }}
+        run: |
+          set -euo pipefail
+          mkdir -p bottles
+          cd bottles
+          for f in $FORMULAE; do
+            brew install --build-bottle "$TAP/$f"
+            brew bottle --json --no-rebuild --root-url="$ROOT_URL" "$TAP/$f"
+            # The formulae link the same bin/prova; take each out before the next goes in.
+            brew uninstall --force "$TAP/$f"
+          done
+
+          if [ -n "${RETAG:-}" ]; then
+            for json in *.bottle.json; do
+              from="$(jq -r '.[].bottle.tags | keys[0]' "$json")"
+              [ "$from" = "$RETAG" ] && continue
+              local_from="$(jq -r ".[].bottle.tags[\"$from\"].local_filename" "$json")"
+              local_to="${local_from/.$from./.$RETAG.}"
+              mv "$local_from" "$local_to"
+              jq --arg from "$from" --arg to "$RETAG" '
+                map_values(.bottle.tags |= with_entries(
+                  select(.key == $from)
+                  | .key = $to
+                  | .value.filename |= sub("\\." + $from + "\\."; "." + $to + ".")
+                  | .value.local_filename |= sub("\\." + $from + "\\."; "." + $to + ".")))' \
+                "$json" > "${json/.$from./.$RETAG.}.tmp"
+              rm "$json"
+              mv "${json/.$from./.$RETAG.}.tmp" "${json/.$from./.$RETAG.}"
+              echo "retagged $local_from -> $local_to"
+            done
           fi
-          export HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_ANALYTICS=1 HOMEBREW_NO_ENV_HINTS=1
+          ls -l
 
-          # Install the working tree as a real tap, so these are the same code paths a
-          # user hits — not a lint of the files in place. A tap placed by hand is
-          # untrusted (only `brew tap` confers trust), and Homebrew refuses to LOAD
-          # formulae from one, so trust it explicitly: this is our own tap, rendered by
-          # this job, being checked before we publish it.
-          TAP_DIR="$(brew --repository)/Library/Taps/prova-rs/homebrew-tap"
-          rm -rf "$TAP_DIR"
-          mkdir -p "$(dirname "$TAP_DIR")"
-          cp -R "$GITHUB_WORKSPACE" "$TAP_DIR"
-          brew trust prova-rs/tap
+      - uses: actions/upload-artifact@v5
+        with:
+          name: bottles-${{ matrix.runner }}
+          path: bottles/
+          if-no-files-found: error
 
-          # Every formula must load. This is the assertion that catches a class name
-          # disagreeing with its file name, for the whole tap and not just this release.
-          brew readall prova-rs/tap
+  publish:
+    name: Publish bottles
+    needs: [render, bottle]
+    runs-on: ubuntu-latest
+    env:
+      BINARY: ${{ needs.render.outputs.binary }}
+      VERSION: ${{ needs.render.outputs.version }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v5
 
-          # ...and the formula this release actually rendered must install and run. The
-          # PINNED name is the right subject: `prova` and `prova@N` are deliberately not
-          # updated for prereleases or maintenance releases, so asserting on them would
-          # be asserting the wrong version on exactly those runs.
-          brew install "prova-rs/tap/${BINARY}@${VERSION}"
+      # The artifact is the whole Formula/ directory, so clear the checkout's copy first:
+      # downloading over it would resurrect formulae the render pruned.
+      - run: rm -rf Formula
+      - uses: actions/download-artifact@v5
+        with:
+          name: formulae-rendered
+          path: Formula/
 
-          # Versioned formulae are not linked into the prefix, so ask Homebrew where the
-          # keg put the binary rather than assuming `$(brew --prefix)/bin`.
-          bin="$(brew list "prova-rs/tap/${BINARY}@${VERSION}" | grep -E "/bin/${BINARY}$" | head -1)"
-          if [ -z "$bin" ]; then
-            echo "::error::${BINARY}@${VERSION} installed but no bin/${BINARY} in the keg"
-            exit 1
-          fi
-          installed="$("$bin" --version | awk '{print $NF}')"
-          if [ "$installed" != "$VERSION" ]; then
-            echo "::error::installed ${BINARY} reports ${installed}, expected ${VERSION}"
-            exit 1
-          fi
-          echo "verified: brew install ${BINARY}@${VERSION} -> ${installed}"
+      - uses: actions/download-artifact@v5
+        with:
+          pattern: bottles-*
+          path: bottles/
+          merge-multiple: true
+
+      - name: Upload the bottles to the tap's release
+        run: |
+          set -euo pipefail
+          tag="${BINARY}-${VERSION}"
+          gh release view "$tag" >/dev/null 2>&1 ||
+            gh release create "$tag" --title "$tag bottles" --latest=false \
+              --notes "Homebrew bottles of ${BINARY} ${VERSION}. The formulae in Formula/ download these; nothing here is meant to be fetched by hand."
+          cd bottles
+          for json in *.bottle.json; do
+            # `filename` is the name Homebrew will request (URL-encoded, so prova@0 is
+            # prova%400); `local_filename` is the file brew bottle wrote.
+            jq -r '.[].bottle.tags[] | "\(.local_filename) \(.filename)"' "$json" |
+            while read -r local remote; do
+              remote="$(printf '%b' "${remote//%/\\x}")"
+              # The asset takes the file's own name, so stage it under the name Homebrew asks for.
+              mkdir -p upload
+              cp "$local" "upload/$remote"
+              gh release upload "$tag" "upload/$remote" --clobber
+              asset="$(gh release view "$tag" --json assets --jq ".assets[] | select(.name == \"$remote\") | .name")"
+              if [ "$asset" != "$remote" ]; then
+                echo "::error::uploaded $remote but the release has no asset by that exact name"
+                exit 1
+              fi
+            done
+          done
+
+      - *link-tap
+
+      - name: Write the bottle blocks into the formulae
+        run: |
+          set -euo pipefail
+          brew bottle --merge --write --no-commit bottles/*.bottle.json
+          git diff --stat -- Formula/
+
+      - uses: actions/upload-artifact@v5
+        with:
+          name: formulae-bottled
+          path: Formula/
+          if-no-files-found: error
+
+  # The gate this tap did not have. It rendered formulae and pushed them without ever asking
+  # Homebrew whether they load, so `prova@X.Y.Z` shipped unloadable for four consecutive
+  # releases. `brew readall` is the cheap half: every formula in the tap must parse and declare
+  # the class its file name implies. Installing is the honest half, and it must POUR a bottle:
+  # an install that falls back to a source build is the Xcode failure this tap exists to avoid.
+  #
+  # Runs BEFORE the commit on purpose: a formula that cannot install must not reach the tap.
+  verify:
+    name: Verify (${{ matrix.runner }})
+    needs: [render, publish]
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-15, ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    env:
+      BINARY: ${{ needs.render.outputs.binary }}
+      VERSION: ${{ needs.render.outputs.version }}
+      FORMULAE: ${{ needs.render.outputs.formulae }}
+    steps:
+      - uses: actions/checkout@v5
+
+      # The artifact is the whole Formula/ directory, so clear the checkout's copy first:
+      # downloading over it would resurrect formulae the render pruned.
+      - run: rm -rf Formula
+      - uses: actions/download-artifact@v5
+        with:
+          name: formulae-bottled
+          path: Formula/
+
+      - *link-tap
+
+      - name: Every formula loads, and each rendered one pours and runs
+        run: |
+          set -euo pipefail
+          brew readall "$TAP"
+          for f in $FORMULAE; do
+            # --force-bottle is deliberately absent: this is the plain command a user runs.
+            brew install "$TAP/$f"
+            poured="$(brew info --json=v1 "$TAP/$f" | jq -r '.[0].installed[0].poured_from_bottle')"
+            if [ "$poured" != "true" ]; then
+              echo "::error::$f installed without pouring a bottle; users would hit the source-build checks"
+              exit 1
+            fi
+            bin="$(brew list "$TAP/$f" | grep -E "/bin/${BINARY}$" | head -1)"
+            installed="$("$bin" --version | awk '{print $NF}')"
+            if [ "$installed" != "$VERSION" ]; then
+              echo "::error::$f reports ${installed}, expected ${VERSION}"
+              exit 1
+            fi
+            echo "verified: brew install $f poured a bottle -> $installed"
+            brew uninstall --force "$TAP/$f"
+          done
+
+  commit:
+    name: Commit
+    needs: [render, verify]
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    env:
+      BINARY: ${{ needs.render.outputs.binary }}
+      VERSION: ${{ needs.render.outputs.version }}
+    steps:
+      - uses: actions/checkout@v5
+
+      # The artifact is the whole Formula/ directory, so clear the checkout's copy first:
+      # downloading over it would resurrect formulae the render pruned.
+      - run: rm -rf Formula
+      - uses: actions/download-artifact@v5
+        with:
+          name: formulae-bottled
+          path: Formula/
 
       - name: Commit and push changes
         run: |
           git config --global user.name "GitHub Actions"
           git config --global user.email "github-actions@users.noreply.github.com"
-          git add -A
+          git add -A Formula/
           if git diff --cached --quiet; then
             echo "No formula changes to commit"
           else
-            git commit -m "Update ${{ github.event.client_payload.binary }} to ${{ github.event.client_payload.version }}"
+            git commit -m "Update ${BINARY} to ${VERSION}"
             git push
           fi
