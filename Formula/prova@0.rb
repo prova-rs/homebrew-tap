@@ -3,6 +3,13 @@ class ProvaAT0 < Formula
   homepage "https://github.com/prova-rs/prova"
   version "0.30.15"
 
+  bottle do
+    root_url "https://github.com/prova-rs/homebrew-tap/releases/download/prova-0.30.15"
+    sha256 cellar: :any_skip_relocation, arm64_big_sur: "490475560d41d0d26f4e81b31f4e67d5d3340c2b0c7e56665d6c013a7ede9e3a"
+    sha256 cellar: :any_skip_relocation, arm64_linux:   "a024455b98bbcc9f1816bfd42bb470d408609bf50736a9041f86ebab5ddc6752"
+    sha256 cellar: :any_skip_relocation, x86_64_linux:  "e5e826cffd8f1cd88594d487a2d8d0b9350153d9837257d7b895d54adaf0327b"
+  end
+
   # Platform choice uses on_arm/on_intel, never `if Hardware::CPU.arm?`: Homebrew loads every
   # formula once per OS/arch it supports (brew readall), and only the on_* blocks follow that
   # simulation. Hardware::CPU reports the machine actually running, so the old `if` blocks left
