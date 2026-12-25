@@ -1,13 +1,13 @@
 class Prova < Formula
   desc "Prova"
   homepage "https://github.com/prova-rs/prova"
-  version "0.30.36"
+  version "0.30.46"
 
   bottle do
-    root_url "https://github.com/prova-rs/homebrew-tap/releases/download/prova-0.30.36"
-    sha256 cellar: :any_skip_relocation, arm64_big_sur: "4cf2bfce7e4836b0be394f347d887e3b4dcd6bfddcd2bf67f5606f4e6e5a0ef0"
-    sha256 cellar: :any_skip_relocation, arm64_linux:   "664c54004500c2c2ccfd7ef47e9de3680c685bf69a8406bc9846acc20b3874b2"
-    sha256 cellar: :any_skip_relocation, x86_64_linux:  "734217439a52acc90b951e59bd8faaa3d46dc969bd5544beb86793022f8cb104"
+    root_url "https://github.com/prova-rs/homebrew-tap/releases/download/prova-0.30.46"
+    sha256 cellar: :any_skip_relocation, arm64_big_sur: "03ab5e96d5156e615a645b1dc2669cce58f4268fcfcaa5dbfec34bd4954e6002"
+    sha256 cellar: :any_skip_relocation, arm64_linux:   "6c008d1fb1a2fc3e618c5f8c39a812c242e93cf6e11a663e6bd23ec1b76e77b4"
+    sha256 cellar: :any_skip_relocation, x86_64_linux:  "c2b3e71dd3ba0465ee5efefe8797e2e36db2681cd050cd8d063a238c5b31a7b5"
   end
 
   # Platform choice uses on_arm/on_intel, never `if Hardware::CPU.arm?`: Homebrew loads every
@@ -16,26 +16,26 @@ class Prova < Formula
   # every simulated target without a URL and readall rejected the whole tap.
   on_macos do
     on_arm do
-      url "https://github.com/prova-rs/prova/releases/download/v0.30.36/prova-v0.30.36-macos-arm64.tar.gz"
-      sha256 "fafd59e7375e3736e9be774944b19eaee7e3bbbde68124d840e4b175d75cfbb2"
+      url "https://github.com/prova-rs/prova/releases/download/v0.30.46/prova-v0.30.46-macos-arm64.tar.gz"
+      sha256 "4c5eaafc1bdec3185c6e25c7108449da4de6782b53062ca40d4cb63a752ca3f5"
     end
     on_intel do
       # No Intel macOS build ships. The arm64 archive keeps the formula loadable on every
       # target; the arch requirement refuses the install instead of handing over that binary.
-      url "https://github.com/prova-rs/prova/releases/download/v0.30.36/prova-v0.30.36-macos-arm64.tar.gz"
-      sha256 "fafd59e7375e3736e9be774944b19eaee7e3bbbde68124d840e4b175d75cfbb2"
+      url "https://github.com/prova-rs/prova/releases/download/v0.30.46/prova-v0.30.46-macos-arm64.tar.gz"
+      sha256 "4c5eaafc1bdec3185c6e25c7108449da4de6782b53062ca40d4cb63a752ca3f5"
       depends_on arch: :arm64
     end
   end
 
   on_linux do
     on_intel do
-      url "https://github.com/prova-rs/prova/releases/download/v0.30.36/prova-v0.30.36-linux-x86_64.tar.gz"
-      sha256 "2cba38885cce6ae19eabe3b8b1bcd7ea91dda8c5d3bdef079fee760bee52c9c2"
+      url "https://github.com/prova-rs/prova/releases/download/v0.30.46/prova-v0.30.46-linux-x86_64.tar.gz"
+      sha256 "cac63aa9a17fe7723422039c8abc905c0bae5e4b3ba04ef9fb249714f10e37c0"
     end
     on_arm do
-      url "https://github.com/prova-rs/prova/releases/download/v0.30.36/prova-v0.30.36-linux-arm64.tar.gz"
-      sha256 "1f1bd380d5648294dcc93a29c844d133ed7b21f7b9b9f8e7b1073a1e1943063d"
+      url "https://github.com/prova-rs/prova/releases/download/v0.30.46/prova-v0.30.46-linux-arm64.tar.gz"
+      sha256 "49a708e283b26fef24d5b30c7b6ce4d3405aacab1d161ff9847364a0e7aa07af"
     end
   end
 
